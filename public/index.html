@@ -42,6 +42,8 @@
 <script type="module">
   import RFB from '/novnc/core/rfb.js';
   const $ = (id) => document.getElementById(id);
+  const windowsCommand = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run-windows.ps1 | iex"';
+  if (/Win/i.test(navigator.platform)) $('cmd').textContent = windowsCommand;
   let rfb;
   function render(state) {
     $('go').disabled = state.step === 'working' || state.step === 'running';
