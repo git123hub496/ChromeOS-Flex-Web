@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChromeOS Flex</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #101c3d; color: #eef2ff; font: 16px system-ui, sans-serif; }
+  #home { height: 100%; display: grid; place-content: center; justify-items: center; gap: 20px; text-align: center; padding: 0 24px; }
+  h1 { margin: 0; font-weight: 500; font-size: 2.5rem; }
+  button { font: inherit; border: 0; border-radius: 999px; padding: 16px 36px; background: #a8c7fa; color: #0a1633; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: wait; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  #stop { background: none; color: #a8c7fa; padding: 8px; }
+  p { margin: 0; max-width: 46ch; line-height: 1.5; }
+  #screen { position: fixed; inset: 0; background: #000; }
+  #back { position: fixed; top: 0; left: 50%; translate: -50% 0; z-index: 1; padding: 4px 18px; border-radius: 0 0 12px 12px; font-size: 13px; opacity: .45; }
+  [hidden] { display: none !important; }
+</style>
+
+<main id="home">
+  <h1>ChromeOS Flex</h1>
+  <button id="go">Create ChromeOS Flex</button>
+  <p id="message" role="status"></p>
+  <p>Press Ctrl + Alt + Esc to come back here.</p>
+  <button id="stop" hidden>Power off the VM</button>
+</main>
+<div id="screen" hidden></div>
+<button id="back" hidden>Home</button>
+
+<script type="module">
+  import RFB from '/novnc/core/rfb.js';
+  const $ = (id) => document.getElementById(id);
+  let rfb = null, step = 'idle';
+
+  async function api(url, method = 'GET') {
+    try {
+      const state = await (await fetch(url, { method })).json();
+      render(state);
+    } catch { render({ step: 'error', message: 'The server is not running.' }); }
+  }
+
+  function render(state) {
+    step = state.step;
+    $('go').disabled = step === 'working';
+    $('go').textContent = step === 'running' ? 'Open ChromeOS' : step === 'working' ? 'Setting up…' : 'Create ChromeOS Flex';
+    $('message').textContent = state.message;
+    $('stop').hidden = step !== 'running';
+    if (step !== 'running' && !$('screen').hidden) home();
+  }
+
+  async function open() {
+    $('screen').hidden = false;
+    $('back').hidden = false;
+    $('home').hidden = true;
+    if (!rfb) {
+      rfb = new RFB($('screen'), `ws://${location.host}/screen`);
+      rfb.scaleViewport = true;
+      rfb.addEventListener('disconnect', () => { rfb = null; $('screen').replaceChildren(); home(); });
+    }
+    try {
+      await document.documentElement.requestFullscreen();
+      await navigator.keyboard?.lock(); // lets the VM get system shortcuts (Chrome and Edge)
+    } catch { /* still usable in a window */ }
+    rfb?.focus();
+  }
+
+  function home() {
+    rfb?.blur(); // releases held Ctrl and Alt inside ChromeOS
+    navigator.keyboard?.unlock();
+    if (document.fullscreenElement) document.exitFullscreen();
+    $('screen').hidden = true;
+    $('back').hidden = true;
+    $('home').hidden = false;
+  }
+
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey && e.altKey && e.key === 'Escape' && !$('screen').hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      home();
+    }
+  }, true);
+
+  $('back').onclick = home;
+  $('go').onclick = () => (step === 'running' ? open() : api('/api/start', 'POST'));
+  $('stop').onclick = () => api('/api/stop', 'POST');
+  setInterval(() => api('/api/status'), 1500);
+  api('/api/status');
+</script>
