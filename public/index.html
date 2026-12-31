@@ -12,6 +12,12 @@
   button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   #stop { background: none; color: #a8c7fa; padding: 8px; }
   p { margin: 0; max-width: 46ch; line-height: 1.5; }
+  section { display: grid; justify-items: center; gap: 16px; max-width: min(560px, 90vw); }
+  .tab { padding: 8px 18px; background: none; color: #a8c7fa; }
+  .tab[aria-pressed="true"] { background: #25366b; color: #fff; }
+  code { background: #070d22; padding: 14px; border-radius: 8px; overflow-wrap: anywhere; user-select: all; }
+  ol { margin: 0; padding: 0; list-style: none; text-align: left; line-height: 2; }
+  li::before { content: "○  "; } li.done::before { content: "✓  "; } li.now { font-weight: 700; } li.now::before { content: "●  "; }
   #screen { position: fixed; inset: 0; background: #000; }
   #back { position: fixed; top: 0; left: 50%; translate: -50% 0; z-index: 1; padding: 4px 18px; border-radius: 0 0 12px 12px; font-size: 13px; opacity: .45; }
   [hidden] { display: none !important; }
@@ -19,10 +25,23 @@
 
 <main id="home">
   <h1>ChromeOS Flex</h1>
-  <button id="go">Create ChromeOS Flex</button>
-  <p id="message" role="status"></p>
-  <p>Press Ctrl + Alt + Esc to come back here.</p>
-  <button id="stop" hidden>Power off the VM</button>
+  <nav>
+    <button class="tab" id="tabServer" aria-pressed="true">Run on the backend</button>
+    <button class="tab" id="tabLocal" aria-pressed="false">Run on my computer</button>
+  </nav>
+  <section id="server">
+    <p id="link" role="status">Connecting to backend…</p>
+    <ol id="stages" hidden><li>Install software</li><li>Download ChromeOS Flex</li><li>Start the VM</li></ol>
+    <p id="message" role="status"></p>
+    <button id="go" disabled>Create ChromeOS Flex</button>
+    <button id="stop" hidden>Power off the VM</button>
+    <p>Press Ctrl + Alt + Esc to come back here.</p>
+  </section>
+  <section id="local" hidden>
+    <p>On a Linux computer, paste this into a terminal. It installs everything and opens ChromeOS Flex at localhost. Run it again any time to start or update.</p>
+    <code id="cmd">bash &lt;(wget -qO- https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run.sh)</code>
+    <button id="copy">Copy command</button>
+  </section>
 </main>
 <div id="screen" hidden></div>
 <button id="back" hidden>Home</button>
@@ -35,8 +54,11 @@
   async function api(url, method = 'GET') {
     try {
       const state = await (await fetch(url, { method })).json();
+      $('link').textContent = '✓ Connected to backend';
       render(state);
-    } catch { render({ step: 'error', message: 'The server is not running.' }); }
+    } catch { $('link').textContent = 'Connecting to backend…';
+      $('go').disabled = true;
+    }
   }
 
   function render(state) {
@@ -44,6 +66,10 @@
     $('go').disabled = step === 'working';
     $('go').textContent = step === 'running' ? 'Open ChromeOS' : step === 'working' ? 'Setting up…' : 'Create ChromeOS Flex';
     $('message').textContent = state.message;
+    $('stages').hidden = step === 'idle';
+    [...$('stages').children].forEach((li, i) => {
+      li.className = step === 'running' || i + 1 < state.stage ? 'done' : i + 1 === state.stage ? 'now' : '';
+    });
     $('stop').hidden = step !== 'running';
     if (step !== 'running' && !$('screen').hidden) home();
   }
@@ -81,6 +107,19 @@
     }
   }, true);
 
+  for (const [tab, local] of [['tabServer', false], ['tabLocal', true]]) {
+    $(tab).onclick = () => {
+      $('server').hidden = local;
+      $('local').hidden = !local;
+      $('tabServer').setAttribute('aria-pressed', !local);
+      $('tabLocal').setAttribute('aria-pressed', local);
+    };
+  }
+  $('copy').onclick = () => {
+    getSelection().selectAllChildren($('cmd'));
+    // execCommand also works over plain http, where navigator.clipboard is missing
+    $('copy').textContent = document.execCommand('copy') ? 'Copied' : 'Press Ctrl + C';
+  };
   $('back').onclick = home;
   $('go').onclick = () => (step === 'running' ? open() : api('/api/start', 'POST'));
   $('stop').onclick = () => api('/api/stop', 'POST');

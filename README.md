@@ -5,15 +5,15 @@ One button downloads ChromeOS Flex, creates a VM and shows it full screen in you
 The server runs on Linux. Any device with a modern browser can use it.
 Needs Node.js 20+.
 
-    # Debian / Ubuntu
-    sudo apt install qemu-system-x86 qemu-system-gui qemu-utils curl unzip
-    sudo usermod -aG kvm,render $USER    # then log out and back in
-    npm install
-    npm start                            # this computer only: http://localhost:3000
+One command installs, updates and starts it on a Linux computer:
+
+    bash <(wget -qO- https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run.sh)
+
+For other devices, run the same command with `PASSWORD='pick-a-long-one'` in front.
 
 Other devices on your home network:
 
-    PASSWORD='pick-a-long-one' npm start  # any username; open the address it prints
+    PASSWORD='pick-a-long-one' ~/chromeos-flex-web/run.sh  # any username; open the address it prints
 
 This is plain HTTP, so use it only on a network you trust. Do not forward the port
 to the internet. For encrypted access use SSH, then open http://localhost:3000:

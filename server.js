@@ -6,6 +6,7 @@ import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync, 
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createWebSocketStream, WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -23,8 +24,10 @@ const DISK = path.join(DATA, 'disk.qcow2');
 const SOCKET = path.join(DATA, 'vnc.sock');
 mkdirSync(DATA, { recursive: true, mode: 0o700 });
 
+const SCRIPT = fileURLToPath(new URL('./run.sh', import.meta.url));
+
 let vm = null;
-const state = { step: 'idle', message: '' }; // idle | working | running | error
+const state = { step: 'idle', message: '', stage: 0 }; // idle | working | running | error
 const set = (step, message = '') => Object.assign(state, { step, message });
 
 // Run a command and wait for it. Arguments are never passed through a shell.
@@ -40,6 +43,16 @@ const canUse = (file) => {
 const hasKvm = () => os.arch() === 'x64' && canUse('/dev/kvm');
 const hasGpu = () => process.env.GPU !== 'off' && existsSync('/dev/dri')
   && readdirSync('/dev/dri').some((f) => f.startsWith('renderD') && canUse(`/dev/dri/${f}`));
+
+// Install missing system packages. Works from the page only if sudo needs no password.
+async function ensureSoftware() {
+  const found = (name) => process.env.PATH.split(':').some((dir) => existsSync(path.join(dir, name)));
+  if (['qemu-system-x86_64', 'qemu-img', 'curl', 'unzip'].every(found)) return;
+  state.stage = 1;
+  set('working', 'Installing software on the server. This can take a few minutes…');
+  try { await run('bash', [SCRIPT, '--deps', 'quiet']); }
+  catch { throw new Error(`The server needs your password to install software. On the server, run: bash "${SCRIPT}" --deps   then try again.`); }
+}
 
 async function download() {
   if (existsSync(INSTALLER)) return;
@@ -107,11 +120,15 @@ async function launch(kvm, gpu, audio) {
 }
 
 async function startVm() {
+  state.stage = 1;
+  await ensureSoftware();
+  state.stage = 2;
   await download();
   if (!existsSync(DISK)) {
     set('working', 'Creating the virtual disk…');
     await run('qemu-img', ['create', '-f', 'qcow2', DISK, '32G']);
   }
+  state.stage = 3;
   set('working', 'Starting the VM…');
   const kvm = hasKvm();
   const audio = process.env.AUDIO || 'pa';
@@ -159,7 +176,8 @@ app.use('/novnc', express.static(new URL('./node_modules/@novnc/novnc', import.m
 app.get('/api/status', (_req, res) => res.json(state));
 app.post('/api/start', (_req, res) => {
   if (state.step === 'idle' || state.step === 'error') {
-    set('working', 'Checking your computer…');
+    state.stage = 1;
+    set('working', 'Checking the server…');
     startVm().catch((e) => set('error', e.message));
   }
   res.json(state);
