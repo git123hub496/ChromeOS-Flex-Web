@@ -16,6 +16,9 @@ const ZIP = path.join(DATA, 'flex.zip');
 const INSTALLER = path.join(DATA, 'installer.bin');
 const DISK = path.join(DATA, 'disk.qcow2');
 const SOCKET = path.join(DATA, 'vnc.sock');
+// ChromeOS Flex boots with UEFI firmware; its path differs between distros.
+const UEFI = ['/usr/share/ovmf/OVMF.fd', '/usr/share/OVMF/OVMF_CODE.fd', '/usr/share/OVMF/OVMF_CODE_4M.fd', '/usr/share/edk2/ovmf/OVMF_CODE.fd', '/usr/share/edk2/x64/OVMF.4m.fd']
+  .find((file) => existsSync(file)) || '/usr/share/ovmf/OVMF.fd';
 mkdirSync(DATA, { recursive: true, mode: 0o700 });
 
 const SCRIPT = fileURLToPath(new URL('./run.sh', import.meta.url));
@@ -41,7 +44,7 @@ const hasGpu = () => process.env.GPU !== 'off' && existsSync('/dev/dri')
 // Install missing system packages. Works from the page only if sudo needs no password.
 async function ensureSoftware() {
   const found = (name) => process.env.PATH.split(':').some((dir) => existsSync(path.join(dir, name)));
-  if (['qemu-system-x86_64', 'qemu-img', 'curl', 'unzip'].every(found)) return;
+  if (['qemu-system-x86_64', 'qemu-img', 'curl', 'unzip'].every(found) && existsSync(UEFI)) return;
   state.stage = 1;
   set('working', 'Installing software. This can take a few minutes…');
   try { await run('bash', [SCRIPT, '--deps', 'quiet']); }
@@ -80,7 +83,7 @@ async function launch(kvm, gpu, audio) {
   const cores = Math.max(2, os.cpus().length - 2);
   const child = spawn('qemu-system-x86_64', [
     ...(kvm ? ['-enable-kvm', '-cpu', 'host'] : ['-accel', emulated ? 'tcg,thread=single,tb-size=1024' : 'tcg,thread=multi', '-cpu', 'max']),
-    '-machine', 'q35', '-smp', String(cores), '-m', `${ram}G`,
+    '-machine', 'q35', '-bios', UEFI, '-smp', String(cores), '-m', `${ram}G`,
     // The empty disk is skipped, so the first boot lands in the installer.
     '-drive', `file=${DISK},if=none,id=disk,format=qcow2`,
     '-device', 'ide-hd,drive=disk,bootindex=1',

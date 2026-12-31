@@ -11,11 +11,11 @@ deps() {
   [ "$(id -u)" = 0 ] && s=(env)
   if command -v apt-get >/dev/null; then
     "${s[@]}" apt-get update </dev/null
-    "${s[@]}" apt-get install -y qemu-system-x86 qemu-system-gui qemu-utils curl unzip git nodejs npm acl </dev/null
+    "${s[@]}" apt-get install -y qemu-system-x86 qemu-system-gui qemu-utils ovmf curl unzip git nodejs npm acl </dev/null
   elif command -v dnf >/dev/null; then
-    "${s[@]}" dnf install -y qemu-system-x86 qemu-img qemu-ui-egl-headless qemu-device-display-virtio-vga-gl qemu-audio-pa curl unzip git nodejs npm acl </dev/null
+    "${s[@]}" dnf install -y qemu-system-x86 qemu-img qemu-ui-egl-headless qemu-device-display-virtio-vga-gl qemu-audio-pa edk2-ovmf curl unzip git nodejs npm acl </dev/null
   elif command -v pacman >/dev/null; then
-    "${s[@]}" pacman -S --needed --noconfirm qemu-desktop qemu-img curl unzip git nodejs npm acl </dev/null
+    "${s[@]}" pacman -S --needed --noconfirm qemu-desktop qemu-img edk2-ovmf curl unzip git nodejs npm acl </dev/null
   else
     echo "Unsupported distro: install QEMU, curl, unzip, git, Node.js and npm yourself."; exit 1
   fi
@@ -36,6 +36,7 @@ main() {
   for tool in git node npm curl unzip qemu-img qemu-system-x86_64; do
     command -v "$tool" >/dev/null || { deps; break; }
   done
+  ls /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/edk2/*/OVMF*.fd >/dev/null 2>&1 || deps
   if [ -d "$DIR/.git" ]; then git -C "$DIR" pull --ff-only || echo "Update skipped."
   else git clone "$REPO" "$DIR"; fi
   cd "$DIR"
