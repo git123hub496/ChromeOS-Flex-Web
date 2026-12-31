@@ -74,10 +74,12 @@ async function download() {
 async function launch(kvm, gpu, audio) {
   rmSync(SOCKET, { force: true });
   const gb = os.totalmem() / 2 ** 30;
-  const ram = Math.min(8, Math.max(2, Math.round(gb / 2)));
+  // Emulating Intel on another processor (ARM): keep memory modest.
+  const emulated = os.arch() !== 'x64';
+  const ram = emulated ? 4 : Math.min(8, Math.max(2, Math.round(gb / 2)));
   const cores = Math.max(2, os.cpus().length - 2);
   const child = spawn('qemu-system-x86_64', [
-    ...(kvm ? ['-enable-kvm', '-cpu', 'host'] : ['-accel', 'tcg,thread=multi', '-cpu', 'max']),
+    ...(kvm ? ['-enable-kvm', '-cpu', 'host'] : ['-accel', emulated ? 'tcg,thread=single,tb-size=1024' : 'tcg,thread=multi', '-cpu', 'max']),
     '-machine', 'q35', '-smp', String(cores), '-m', `${ram}G`,
     // The empty disk is skipped, so the first boot lands in the installer.
     '-drive', `file=${DISK},if=none,id=disk,format=qcow2`,
