@@ -10,7 +10,7 @@ repository does not include it. Google's terms apply, and Google does not suppor
 
 **Windows (Command Prompt):**
 
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run-windows.ps1 | iex"
+    Set-ExecutionPolicy -Scope Process Bypass -Force; Invoke-Expression (Invoke-RestMethod 'https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run-windows.ps1')
 
 The Windows command installs Node.js and QEMU with winget if they are missing, downloads the project, and starts it. Keep the terminal open. The first run needs an internet connection and may ask Windows to approve software installation.
 
