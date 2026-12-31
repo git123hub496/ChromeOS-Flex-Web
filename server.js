@@ -1,7 +1,9 @@
 import express from 'express';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { accessSync, constants, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,9 +18,19 @@ const ZIP = path.join(DATA, 'flex.zip');
 const INSTALLER = path.join(DATA, 'installer.bin');
 const DISK = path.join(DATA, 'disk.qcow2');
 const SOCKET = path.join(DATA, 'vnc.sock');
-// ChromeOS Flex boots with UEFI firmware; its path differs between distros.
-const UEFI = ['/usr/share/ovmf/OVMF.fd', '/usr/share/OVMF/OVMF_CODE.fd', '/usr/share/OVMF/OVMF_CODE_4M.fd', '/usr/share/edk2/ovmf/OVMF_CODE.fd', '/usr/share/edk2/x64/OVMF.4m.fd']
-  .find((file) => existsSync(file)) || '/usr/share/ovmf/OVMF.fd';
+const WINDOWS = process.platform === 'win32';
+const VNC_PORT = 5901;
+const findExecutable = (name) => (process.env.PATH || '').split(path.delimiter)
+  .map((dir) => path.join(dir, name)).find((file) => existsSync(file)) || name;
+const QEMU = WINDOWS ? findExecutable('qemu-system-x86_64.exe') : 'qemu-system-x86_64';
+const QEMU_IMG = WINDOWS ? findExecutable('qemu-img.exe') : 'qemu-img';
+// ChromeOS Flex needs UEFI. Windows QEMU installs ship EDK2 firmware in share/.
+const UEFI_CANDIDATES = WINDOWS ? [
+  path.join(process.env.ProgramFiles || 'C:\\Program Files', 'qemu', 'share', 'edk2-x86_64-code.fd'),
+  path.join(process.env.ProgramFiles || 'C:\\Program Files', 'qemu', 'share', 'OVMF_CODE.fd'),
+  path.join(process.env.ProgramFiles || 'C:\\Program Files', 'qemu', 'share', 'OVMF.fd'),
+] : ['/usr/share/ovmf/OVMF.fd', '/usr/share/OVMF/OVMF_CODE.fd', '/usr/share/OVMF/OVMF_CODE_4M.fd', '/usr/share/edk2/ovmf/OVMF_CODE.fd', '/usr/share/edk2/x64/OVMF.4m.fd'];
+const UEFI = UEFI_CANDIDATES.find((file) => existsSync(file)) || UEFI_CANDIDATES[0];
 mkdirSync(DATA, { recursive: true, mode: 0o700 });
 
 const SCRIPT = fileURLToPath(new URL('./run.sh', import.meta.url));
@@ -43,6 +55,10 @@ const hasGpu = () => process.env.GPU !== 'off' && existsSync('/dev/dri')
 
 // Install missing system packages. Works from the page only if sudo needs no password.
 async function ensureSoftware() {
+  if (WINDOWS) {
+    if (existsSync(QEMU) && existsSync(QEMU_IMG) && existsSync(UEFI)) return;
+    throw new Error('Windows setup is incomplete. Close this window and run the Windows start command again so it can finish installing QEMU.');
+  }
   const found = (name) => process.env.PATH.split(':').some((dir) => existsSync(path.join(dir, name)));
   if (['qemu-system-x86_64', 'qemu-img', 'curl', 'unzip'].every(found) && existsSync(UEFI)) return;
   state.stage = 1;
@@ -64,11 +80,24 @@ async function download() {
   if (!existsSync(ZIP)) {
     set('working', 'Downloading ChromeOS Flex (over 1 GB)…');
     const part = `${ZIP}.${build.version}.part`; // resumes only the same version
-    await run('curl', ['-fL', '--retry', '3', '-C', '-', '-o', part, build.url]);
+    const image = await fetch(build.url);
+    if (!image.ok || !image.body) throw new Error(`Google image download failed (HTTP ${image.status}).`);
+    await pipeline(Readable.fromWeb(image.body), createWriteStream(part));
     renameSync(part, ZIP);
   }
   set('working', 'Unpacking…');
-  await run('sh', ['-c', 'unzip -p "$1" > "$2"', 'sh', ZIP, `${INSTALLER}.part`]);
+  if (WINDOWS) {
+    const unpackDir = path.join(DATA, 'unpacked');
+    mkdirSync(unpackDir, { recursive: true });
+    const quote = (value) => "'" + value.replace(/'/g, "''") + "'";
+    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath ${quote(ZIP)} -DestinationPath ${quote(unpackDir)} -Force`]);
+    const image = readdirSync(unpackDir, { withFileTypes: true }).find((entry) => entry.isFile());
+    if (!image) throw new Error('The downloaded ChromeOS archive did not contain an image.');
+    renameSync(path.join(unpackDir, image.name), `${INSTALLER}.part`);
+    rmSync(unpackDir, { recursive: true, force: true });
+  } else {
+    await run('sh', ['-c', 'unzip -p "$1" > "$2"', 'sh', ZIP, `${INSTALLER}.part`]);
+  }
   renameSync(`${INSTALLER}.part`, INSTALLER);
   rmSync(ZIP);
 }
@@ -81,7 +110,7 @@ async function launch(kvm, gpu, audio) {
   const emulated = os.arch() !== 'x64';
   const ram = emulated ? 4 : Math.min(8, Math.max(2, Math.round(gb / 2)));
   const cores = Math.max(2, os.cpus().length - 2);
-  const child = spawn('qemu-system-x86_64', [
+  const child = spawn(QEMU, [
     ...(kvm ? ['-enable-kvm', '-cpu', 'host'] : ['-accel', emulated ? 'tcg,thread=single,tb-size=1024' : 'tcg,thread=multi', '-cpu', 'max']),
     '-machine', 'q35', '-bios', UEFI, '-smp', String(cores), '-m', `${ram}G`,
     // The empty disk is skipped, so the first boot lands in the installer.
@@ -92,7 +121,7 @@ async function launch(kvm, gpu, audio) {
     '-device', 'usb-storage,drive=usb,removable=on,bootindex=2',
     ...(gpu ? ['-device', 'virtio-vga-gl', '-display', 'egl-headless']
       : ['-device', 'virtio-vga', '-display', 'none']),
-    '-vnc', `unix:${SOCKET}`,
+    '-vnc', WINDOWS ? '127.0.0.1:1' : `unix:${SOCKET}`,
     '-nic', 'user,model=virtio-net-pci',
     ...(audio === 'none' ? [] : ['-audiodev', `${audio},id=snd`, '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd']),
   ], { stdio: ['ignore', 'inherit', 'pipe'] });
@@ -111,9 +140,17 @@ async function launch(kvm, gpu, audio) {
 
   // Up means the screen socket exists and QEMU survived 3 more seconds.
   const wait = () => new Promise((r) => setTimeout(r, 100));
-  for (let i = 0; i < 150 && !failed && !existsSync(SOCKET); i++) await wait();
+  const screenReady = async () => {
+    if (!WINDOWS) return existsSync(SOCKET);
+    return new Promise((resolve) => {
+      const probe = net.connect(VNC_PORT, '127.0.0.1');
+      probe.once('connect', () => { probe.destroy(); resolve(true); });
+      probe.once('error', () => resolve(false));
+    });
+  };
+  for (let i = 0; i < 150 && !failed && !(await screenReady()); i++) await wait();
   for (let i = 0; i < 30 && !failed; i++) await wait();
-  if (!failed && !existsSync(SOCKET)) { child.kill(); failed = 'QEMU did not start in time.'; }
+  if (!failed && !(await screenReady())) { child.kill(); failed = 'QEMU did not start in time.'; }
   up = !failed;
   return failed;
 }
@@ -125,12 +162,12 @@ async function startVm() {
   await download();
   if (!existsSync(DISK)) {
     set('working', 'Creating the virtual disk…');
-    await run('qemu-img', ['create', '-f', 'qcow2', DISK, '32G']);
+    await run(QEMU_IMG, ['create', '-f', 'qcow2', DISK, '32G']);
   }
   state.stage = 3;
   set('working', 'Starting the VM…');
   const kvm = hasKvm();
-  const audio = process.env.AUDIO || 'pa';
+  const audio = process.env.AUDIO || (WINDOWS ? 'none' : 'pa');
   // Best setup first; drop sound, then 3D graphics, if QEMU refuses to start.
   let error;
   for (const gpu of hasGpu() ? [true, false] : [false]) {
@@ -174,7 +211,7 @@ const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   if (req.url !== '/screen' || !req.headers.origin || !local(req)) return socket.destroy();
   wss.handleUpgrade(req, socket, head, (ws) => {
-    const screen = net.connect(SOCKET);
+    const screen = WINDOWS ? net.connect(VNC_PORT, '127.0.0.1') : net.connect(SOCKET);
     const stream = createWebSocketStream(ws);
     screen.on('error', () => ws.close());
     stream.on('error', () => screen.destroy());
