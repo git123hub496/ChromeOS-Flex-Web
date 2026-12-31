@@ -43,3 +43,17 @@ very slow: screens and buttons can take many minutes to appear.
       rm ~/.chromeos-flex-web/disk.qcow2
 
 Your virtual disk can contain your signed-in account. Do not share or upload it.
+
+
+Guest Notice: Guest is the safer choice because your Google account never goes into the VM. There are still some limits:
+
+The app has no password. It only listens on localhost and blocks other websites, but another program or app on your Laptop that can reach localhost:3000 could potentially view or control the VM.
+
+Fewer protections than a Chromebook. Flex lacks Google's security chip and hardware-checked boot, and running it unsupported in a VM adds more unknowns.
+
+Updates matter. Flex needs to update itself to stay patched, which may be very slow here.
+
+For playing around, use Guest and avoid typing passwords or anything sensitive. For banking or your main accounts, use the Googlebook's own Chrome instead.
+
+
+This is a Solo Dev Project.
