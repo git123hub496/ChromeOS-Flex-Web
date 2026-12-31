@@ -1,128 +1,97 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ChromeOS Flex</title>
 <style>
   html, body { margin: 0; height: 100%; background: #101c3d; color: #eef2ff; font: 16px system-ui, sans-serif; }
-  #home { height: 100%; display: grid; place-content: center; justify-items: center; gap: 20px; text-align: center; padding: 0 24px; }
+  #home { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 20px; text-align: center; padding: 0 24px; box-sizing: border-box; }
   h1 { margin: 0; font-weight: 500; font-size: 2.5rem; }
   button { font: inherit; border: 0; border-radius: 999px; padding: 16px 36px; background: #a8c7fa; color: #0a1633; cursor: pointer; }
   button:disabled { opacity: .5; cursor: wait; }
-  button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   #stop { background: none; color: #a8c7fa; padding: 8px; }
   p { margin: 0; max-width: 46ch; line-height: 1.5; }
   section { display: grid; justify-items: center; gap: 16px; max-width: min(560px, 90vw); }
-  .tab { padding: 8px 18px; background: none; color: #a8c7fa; }
-  .tab[aria-pressed="true"] { background: #25366b; color: #fff; }
+  .plain { padding: 8px 18px; background: #25366b; color: #fff; }
   code { background: #070d22; padding: 14px; border-radius: 8px; overflow-wrap: anywhere; user-select: all; }
   ol { margin: 0; padding: 0; list-style: none; text-align: left; line-height: 2; }
   li::before { content: "○  "; } li.done::before { content: "✓  "; } li.now { font-weight: 700; } li.now::before { content: "●  "; }
   #screen { position: fixed; inset: 0; background: #000; }
-  #back { position: fixed; top: 0; left: 50%; translate: -50% 0; z-index: 1; padding: 4px 18px; border-radius: 0 0 12px 12px; font-size: 13px; opacity: .45; }
-  [hidden] { display: none !important; }
+  #screen canvas { width: 100%; height: 100%; object-fit: contain; }
 </style>
-
+</head>
+<body>
 <main id="home">
   <h1>ChromeOS Flex</h1>
-  <nav>
-    <button class="tab" id="tabServer" aria-pressed="true">Run on the backend</button>
-    <button class="tab" id="tabLocal" aria-pressed="false">Run on my computer</button>
-  </nav>
-  <section id="server">
-    <p id="link" role="status">Connecting to backend…</p>
+  <section>
+    <p id="link" role="status">Connecting…</p>
     <ol id="stages" hidden><li>Install software</li><li>Download ChromeOS Flex</li><li>Start the VM</li></ol>
     <p id="message" role="status"></p>
     <button id="go" disabled>Create ChromeOS Flex</button>
     <button id="stop" hidden>Power off the VM</button>
     <p>Press Ctrl + Alt + Esc to come back here.</p>
   </section>
-  <section id="local" hidden>
-    <p>On a Linux computer, paste this into a terminal. It installs everything and opens ChromeOS Flex at localhost. Run it again any time to start or update.</p>
+  <section>
+    <p>To start or update it again, paste this into a terminal.</p>
     <code id="cmd">bash &lt;(wget -qO- https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run.sh)</code>
-    <button id="copy">Copy command</button>
+    <button class="plain" id="copy">Copy command</button>
   </section>
 </main>
 <div id="screen" hidden></div>
-<button id="back" hidden>Home</button>
-
 <script type="module">
   import RFB from '/novnc/core/rfb.js';
   const $ = (id) => document.getElementById(id);
-  let rfb = null, step = 'idle';
-
+  let rfb;
+  function render(state) {
+    $('go').disabled = state.step === 'working' || state.step === 'running';
+    $('go').textContent = state.step === 'running' ? 'ChromeOS is running' : state.step === 'working' ? 'Working…' : 'Create ChromeOS Flex';
+    $('stop').hidden = state.step !== 'running';
+    $('stages').hidden = !state.stage;
+    [...$('stages').children].forEach((li, i) => {
+      li.className = i + 1 < state.stage ? 'done' : i + 1 === state.stage ? 'now' : '';
+    });
+    $('message').textContent = state.message || '';
+    if (state.step === 'running' && !$('screen').hidden) connectScreen();
+  }
   async function api(url, method = 'GET') {
     try {
       const state = await (await fetch(url, { method })).json();
-      $('link').textContent = '✓ Connected to backend';
+      $('link').textContent = '✓ Connected';
       render(state);
-    } catch { $('link').textContent = 'Connecting to backend…';
+    } catch {
+      $('link').textContent = 'Connecting…';
       $('go').disabled = true;
     }
   }
-
-  function render(state) {
-    step = state.step;
-    $('go').disabled = step === 'working';
-    $('go').textContent = step === 'running' ? 'Open ChromeOS' : step === 'working' ? 'Setting up…' : 'Create ChromeOS Flex';
-    $('message').textContent = state.message;
-    $('stages').hidden = step === 'idle';
-    [...$('stages').children].forEach((li, i) => {
-      li.className = step === 'running' || i + 1 < state.stage ? 'done' : i + 1 === state.stage ? 'now' : '';
-    });
-    $('stop').hidden = step !== 'running';
-    if (step !== 'running' && !$('screen').hidden) home();
+  function connectScreen() {
+    if (rfb) return;
+    rfb = new RFB($('screen'), 'ws://' + location.host + '/screen');
+    rfb.scaleViewport = true;
+    rfb.resizeSession = true;
+    rfb.addEventListener('disconnect', () => { rfb = null; });
   }
-
-  async function open() {
+  $('go').onclick = async () => {
+    await api('/api/start', 'POST');
     $('screen').hidden = false;
-    $('back').hidden = false;
     $('home').hidden = true;
-    if (!rfb) {
-      rfb = new RFB($('screen'), `ws://${location.host}/screen`);
-      rfb.scaleViewport = true;
-      rfb.addEventListener('disconnect', () => { rfb = null; $('screen').replaceChildren(); home(); });
-    }
-    try {
-      await document.documentElement.requestFullscreen();
-      await navigator.keyboard?.lock(); // lets the VM get system shortcuts (Chrome and Edge)
-    } catch { /* still usable in a window */ }
-    rfb?.focus();
-  }
-
-  function home() {
-    rfb?.blur(); // releases held Ctrl and Alt inside ChromeOS
-    navigator.keyboard?.unlock();
-    if (document.fullscreenElement) document.exitFullscreen();
-    $('screen').hidden = true;
-    $('back').hidden = true;
-    $('home').hidden = false;
-  }
-
-  addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.altKey && e.key === 'Escape' && !$('screen').hidden) {
-      e.preventDefault();
-      e.stopPropagation();
-      home();
+    connectScreen();
+  };
+  $('stop').onclick = () => api('/api/stop', 'POST');
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey && e.altKey && e.key === 'Escape') {
+      $('screen').hidden = true;
+      $('home').hidden = false;
+      rfb?.disconnect();
+      rfb = null;
     }
   }, true);
-
-  for (const [tab, local] of [['tabServer', false], ['tabLocal', true]]) {
-    $(tab).onclick = () => {
-      $('server').hidden = local;
-      $('local').hidden = !local;
-      $('tabServer').setAttribute('aria-pressed', !local);
-      $('tabLocal').setAttribute('aria-pressed', local);
-    };
-  }
   $('copy').onclick = () => {
     getSelection().selectAllChildren($('cmd'));
-    // execCommand also works over plain http, where navigator.clipboard is missing
-    $('copy').textContent = document.execCommand('copy') ? 'Copied' : 'Press Ctrl + C';
+    document.execCommand('copy');
   };
-  $('back').onclick = home;
-  $('go').onclick = () => (step === 'running' ? open() : api('/api/start', 'POST'));
-  $('stop').onclick = () => api('/api/stop', 'POST');
-  setInterval(() => api('/api/status'), 1500);
   api('/api/status');
+  setInterval(() => api('/api/status'), 2000);
 </script>
+</body>
+</html>

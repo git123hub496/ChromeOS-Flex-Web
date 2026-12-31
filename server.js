@@ -1,5 +1,4 @@
 import express from 'express';
-import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
@@ -10,11 +9,6 @@ import { fileURLToPath } from 'node:url';
 import { createWebSocketStream, WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.PORT) || 3000;
-const PASSWORD = process.env.PASSWORD || '';
-if (PASSWORD && PASSWORD.length < 8) { console.error('PASSWORD needs at least 8 characters.'); process.exit(1); }
-// Without a password the server is only reachable from this computer.
-const BIND = PASSWORD ? '0.0.0.0' : '127.0.0.1';
-const TOKEN = crypto.randomBytes(32).toString('hex'); // login cookie, new on each start
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
 const FEED = 'https://dl.google.com/dl/edgedl/chromeos/recovery/cloudready_recovery2.json';
 const DATA = path.join(os.homedir(), '.chromeos-flex-web');
@@ -49,9 +43,9 @@ async function ensureSoftware() {
   const found = (name) => process.env.PATH.split(':').some((dir) => existsSync(path.join(dir, name)));
   if (['qemu-system-x86_64', 'qemu-img', 'curl', 'unzip'].every(found)) return;
   state.stage = 1;
-  set('working', 'Installing software on the server. This can take a few minutes…');
+  set('working', 'Installing software. This can take a few minutes…');
   try { await run('bash', [SCRIPT, '--deps', 'quiet']); }
-  catch { throw new Error(`The server needs your password to install software. On the server, run: bash "${SCRIPT}" --deps   then try again.`); }
+  catch { throw new Error(`Installing software needs your password. In a terminal, run: bash "${SCRIPT}" --deps   then try again.`); }
 }
 
 async function download() {
@@ -151,50 +145,29 @@ async function startVm() {
 }
 
 const app = express();
-const digest = (text) => crypto.createHash('sha256').update(text).digest();
-const same = (a, b) => crypto.timingSafeEqual(digest(a), digest(b));
-// Block other websites. Without a password, also require a localhost address.
-const sameSite = (req) => (PASSWORD || HOSTS.includes(req.headers.host))
+// Only this computer's own page may talk to the server, not other websites.
+const local = (req) => HOSTS.includes(req.headers.host)
   && (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
-const loggedIn = (req) => !PASSWORD
-  || same(/(?:^|; )flex=([0-9a-f]+)/.exec(req.headers.cookie || '')?.[1] || '', TOKEN);
-
-app.use((req, res, next) => {
-  if (!sameSite(req)) return res.sendStatus(403);
-  if (loggedIn(req)) return next();
-  const [type, data = ''] = (req.headers.authorization || '').split(' ');
-  const given = Buffer.from(data, 'base64').toString().split(':').slice(1).join(':');
-  if (type === 'Basic' && same(given, PASSWORD)) {
-    res.setHeader('Set-Cookie', `flex=${TOKEN}; HttpOnly; SameSite=Strict; Path=/`);
-    return next();
-  }
-  // Slow down wrong guesses.
-  setTimeout(() => res.set('WWW-Authenticate', 'Basic realm="ChromeOS Flex"').sendStatus(401), data ? 1000 : 0);
-});
+app.use((req, res, next) => (local(req) ? next() : res.sendStatus(403)));
 app.use(express.static(new URL('./public', import.meta.url).pathname));
 app.use('/novnc', express.static(new URL('./node_modules/@novnc/novnc', import.meta.url).pathname));
 app.get('/api/status', (_req, res) => res.json(state));
 app.post('/api/start', (_req, res) => {
   if (state.step === 'idle' || state.step === 'error') {
     state.stage = 1;
-    set('working', 'Checking the server…');
+    set('working', 'Checking your computer…');
     startVm().catch((e) => set('error', e.message));
   }
   res.json(state);
 });
 app.post('/api/stop', (_req, res) => { vm?.kill(); res.json(state); });
 
-const server = app.listen(PORT, BIND, () => {
-  console.log(`Open http://localhost:${PORT}`);
-  if (!PASSWORD) return;
-  for (const net of Object.values(os.networkInterfaces()).flat())
-    if (net.family === 'IPv4' && !net.internal) console.log(`Other devices: http://${net.address}:${PORT}`);
-});
+const server = app.listen(PORT, '127.0.0.1', () => console.log(`Open http://localhost:${PORT}`));
 
 // Pass the VM's screen, keyboard and mouse to the page.
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
-  if (req.url !== '/screen' || !req.headers.origin || !sameSite(req) || !loggedIn(req)) return socket.destroy();
+  if (req.url !== '/screen' || !req.headers.origin || !local(req)) return socket.destroy();
   wss.handleUpgrade(req, socket, head, (ws) => {
     const screen = net.connect(SOCKET);
     const stream = createWebSocketStream(ws);
