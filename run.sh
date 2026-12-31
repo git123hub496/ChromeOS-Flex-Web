@@ -23,7 +23,7 @@ deps() {
   me="$(id -un)"
   for d in kvm render; do "${s[@]}" usermod -aG "$d" "$me" || true; done
   for d in /dev/kvm /dev/dri/renderD*; do
-    [ -e "$d" ] && { "${s[@]}" setfacl -m "u:$me:rw" "$d" || true; }
+    [ ! -e "$d" ] || "${s[@]}" setfacl -m "u:$me:rw" "$d" || true
   done
 }
 
