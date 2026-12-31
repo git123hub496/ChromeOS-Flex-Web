@@ -8,11 +8,19 @@ repository does not include it. Google's terms apply, and Google does not suppor
 
 ## Start
 
-On Linux:
+**Windows (Command Prompt):**
+
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run-windows.ps1 | iex"
+
+The Windows command installs Node.js and QEMU with winget if they are missing, downloads the project, and starts it. Keep the terminal open. The first run needs an internet connection and may ask Windows to approve software installation.
+
+**Linux:**
 
     bash <(curl -fsSL https://raw.githubusercontent.com/git123hub496/ChromeOS-Flex-Web/main/run.sh)
 
 Keep the terminal open. If no browser opens, go to http://localhost:3000.
+
+Windows currently runs the x86-64 ChromeOS Flex image through QEMU software emulation. Performance depends heavily on the PC.
 
 ## First-time setup
 
