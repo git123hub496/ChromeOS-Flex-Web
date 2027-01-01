@@ -191,8 +191,8 @@ const app = express();
 const local = (req) => HOSTS.includes(req.headers.host)
   && (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
 app.use((req, res, next) => (local(req) ? next() : res.sendStatus(403)));
-app.use(express.static(new URL('./public', import.meta.url).pathname));
-app.use('/novnc', express.static(new URL('./node_modules/@novnc/novnc', import.meta.url).pathname));
+app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
+app.use('/novnc', express.static(fileURLToPath(new URL('./node_modules/@novnc/novnc', import.meta.url))));
 app.get('/api/status', (_req, res) => res.json(state));
 app.post('/api/start', (_req, res) => {
   if (state.step === 'idle' || state.step === 'error') {
